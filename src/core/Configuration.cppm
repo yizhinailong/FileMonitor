@@ -6,12 +6,114 @@ import :utils;
 
 namespace file_monitor::core {
 
-    export struct Configuration {
+    export struct ConfigurationGroup {
+        std::string name;
         std::vector<std::filesystem::path> directories;
         std::vector<std::filesystem::path> excluded_directories;
+
+        bool operator==(ConfigurationGroup const&) const = default;
+    };
+
+    export struct Configuration {
+        std::vector<ConfigurationGroup> groups;
+
+        bool operator==(Configuration const&) const = default;
     };
 
     namespace {
+
+        constexpr std::string_view DEFAULT_GROUP_NAME{ "配置组" };
+        constexpr std::string_view INVALID_FILE_NAME_CHARACTERS{ "<>:\"/\\|?*" };
+        constexpr std::array RESERVED_FILE_NAMES{
+            "CON",
+            "PRN",
+            "AUX",
+            "NUL",
+            "COM1",
+            "COM2",
+            "COM3",
+            "COM4",
+            "COM5",
+            "COM6",
+            "COM7",
+            "COM8",
+            "COM9",
+            "LPT1",
+            "LPT2",
+            "LPT3",
+            "LPT4",
+            "LPT5",
+            "LPT6",
+            "LPT7",
+            "LPT8",
+            "LPT9",
+            "CONIN$",
+            "CONOUT$",
+        };
+
+        char ascii_lower(char character)
+        {
+            if (character >= 'A' && character <= 'Z') {
+                return static_cast<char>(character - 'A' + 'a');
+            }
+            return character;
+        }
+
+        bool names_equal(std::string_view left, std::string_view right)
+        {
+            return std::ranges::equal(
+                left,
+                right,
+                [](char left_character, char right_character) {
+                    return ascii_lower(left_character) == ascii_lower(right_character);
+                });
+        }
+
+        std::string_view trimmed(std::string_view text)
+        {
+            constexpr std::string_view WHITESPACE{ " \t\r\n" };
+            auto const start{ text.find_first_not_of(WHITESPACE) };
+            if (start == std::string_view::npos) {
+                return {};
+            }
+            auto const end{ text.find_last_not_of(WHITESPACE) };
+            return text.substr(start, end - start + 1);
+        }
+
+        bool is_reserved_file_name(std::string_view name)
+        {
+            auto const dot{ name.find('.') };
+            auto const base{ name.substr(0, dot) };
+            return std::ranges::any_of(
+                RESERVED_FILE_NAMES,
+                [base](char const* reserved) {
+                    return names_equal(base, reserved);
+                });
+        }
+
+        std::string group_log_name(std::string_view name)
+        {
+            std::string log_name;
+            log_name.reserve(name.size());
+            for (auto const character : name) {
+                auto const byte{ static_cast<unsigned char>(character) };
+                if (byte < 0x20 || INVALID_FILE_NAME_CHARACTERS.contains(character)) {
+                    log_name.push_back('_');
+                } else {
+                    log_name.push_back(character);
+                }
+            }
+            while (!log_name.empty() && (log_name.back() == ' ' || log_name.back() == '.')) {
+                log_name.pop_back();
+            }
+            if (log_name.empty()) {
+                log_name = DEFAULT_GROUP_NAME;
+            }
+            if (is_reserved_file_name(log_name)) {
+                log_name.insert(log_name.begin(), '_');
+            }
+            return log_name;
+        }
 
         // Directories are stored as absolute paths without a trailing separator,
         // so a relative input does not depend on the working directory of a later
@@ -31,6 +133,60 @@ namespace file_monitor::core {
         }
 
     } // namespace
+
+    export std::string next_group_name(std::span<ConfigurationGroup const> groups)
+    {
+        for (auto number{ std::size_t{ 1 } };; ++number) {
+            auto name{ std::format("{} {}", DEFAULT_GROUP_NAME, number) };
+            auto const is_used{
+                std::ranges::any_of(groups, [&name](ConfigurationGroup const& group) {
+                    return names_equal(name, group.name);
+                })
+            };
+            if (!is_used) {
+                return name;
+            }
+        }
+    }
+
+    export std::expected<std::string, std::string> normalize_group_name(
+        std::string_view name,
+        std::span<ConfigurationGroup const> groups,
+        std::size_t editing_index)
+    {
+        auto const trimmed_name{ trimmed(name) };
+        if (trimmed_name.empty()) {
+            return std::unexpected{ "配置组名称不能为空" };
+        }
+
+        auto const log_name{ group_log_name(trimmed_name) };
+        for (auto const [index, group] : std::views::enumerate(groups)) {
+            if (static_cast<std::size_t>(index) == editing_index) {
+                continue;
+            }
+            if (names_equal(trimmed_name, group.name)) {
+                return std::unexpected{
+                    std::format("配置组名称「{}」已存在", trimmed_name)
+                };
+            }
+            if (names_equal(log_name, group_log_name(group.name))) {
+                return std::unexpected{
+                    std::format(
+                        "配置组名称「{}」的日志文件夹与「{}」相同",
+                        trimmed_name,
+                        group.name)
+                };
+            }
+        }
+        return std::string{ trimmed_name };
+    }
+
+    export std::filesystem::path group_log_directory(
+        std::filesystem::path const& data_directory,
+        std::string_view group_name)
+    {
+        return data_directory / "logs" / utils::utf8_to_path(group_log_name(group_name));
+    }
 
     export bool add_directory(
         std::vector<std::filesystem::path>& directories,
@@ -129,6 +285,45 @@ namespace file_monitor::core {
             return {};
         }
 
+        std::expected<ConfigurationGroup, std::string> load_group(
+            nlohmann::json const& group_data,
+            std::string_view group_key)
+        {
+            if (!group_data.is_object()) {
+                return std::unexpected{ std::format("{} 必须是对象", group_key) };
+            }
+
+            auto const name_value{ group_data.find("name") };
+            if (name_value == group_data.end() || !name_value->is_string()) {
+                return std::unexpected{ std::format("{} 的 name 必须是字符串", group_key) };
+            }
+
+            ConfigurationGroup group;
+            group.name = name_value->get<std::string>();
+
+            auto const directories_result{
+                load_directories(group_data, "directories", group.directories, true)
+            };
+            if (!directories_result) {
+                return std::unexpected{
+                    std::format("{}：{}", group_key, directories_result.error())
+                };
+            }
+            auto const excluded_directories_result{
+                load_directories(
+                    group_data,
+                    "excluded_directories",
+                    group.excluded_directories,
+                    false)
+            };
+            if (!excluded_directories_result) {
+                return std::unexpected{
+                    std::format("{}：{}", group_key, excluded_directories_result.error())
+                };
+            }
+            return group;
+        }
+
         std::string monitored_directory_warning(
             std::vector<std::filesystem::path> const& directories,
             std::size_t index)
@@ -167,7 +362,10 @@ namespace file_monitor::core {
             };
         }
         if (!config_exists) {
-            return Configuration{};
+            return Configuration{
+                .groups = { ConfigurationGroup{
+                    .name = std::format("{} 1", DEFAULT_GROUP_NAME) } }
+            };
         }
 
         std::ifstream input{ config_path, std::ios::binary };
@@ -188,30 +386,82 @@ namespace file_monitor::core {
         }
 
         Configuration configuration;
-        auto const directories_result{
-            load_directories(config_data, "directories", configuration.directories, true)
-        };
-        if (!directories_result) {
-            return std::unexpected{
-                config_error("解析配置文件失败", config_path, directories_result.error())
-            };
+        auto const groups_value{ config_data.find("groups") };
+        if (groups_value != config_data.end()) {
+            if (!groups_value->is_array()) {
+                return std::unexpected{
+                    config_error("解析配置文件失败", config_path, "groups 必须是数组")
+                };
+            }
+            if (groups_value->empty()) {
+                return std::unexpected{
+                    config_error("解析配置文件失败", config_path, "groups 不能为空")
+                };
+            }
+
+            for (auto const [index, group_value] : std::views::enumerate(*groups_value)) {
+                auto const group_key{ std::format("groups[{}]", index) };
+                auto group{ load_group(group_value, group_key) };
+                if (!group) {
+                    return std::unexpected{
+                        config_error("解析配置文件失败", config_path, group.error())
+                    };
+                }
+
+                auto const name_result{
+                    normalize_group_name(
+                        group->name,
+                        std::span<ConfigurationGroup const>{ configuration.groups },
+                        static_cast<std::size_t>(index))
+                };
+                if (!name_result) {
+                    return std::unexpected{
+                        config_error(
+                            "解析配置文件失败",
+                            config_path,
+                            std::format("{}：{}", group_key, name_result.error()))
+                    };
+                }
+                group->name = std::move(*name_result);
+                configuration.groups.push_back(std::move(*group));
+            }
+            return configuration;
         }
-        auto const excluded_directories_result{
-            load_directories(
-                config_data,
-                "excluded_directories",
-                configuration.excluded_directories,
-                false)
-        };
-        if (!excluded_directories_result) {
-            return std::unexpected{
-                config_error(
-                    "解析配置文件失败",
-                    config_path,
-                    excluded_directories_result.error())
+
+        if (config_data.contains("directories")) {
+            ConfigurationGroup group{
+                .name = next_group_name(std::span<ConfigurationGroup const>{})
             };
+            auto const directories_result{
+                load_directories(config_data, "directories", group.directories, true)
+            };
+            if (!directories_result) {
+                return std::unexpected{
+                    config_error("解析配置文件失败", config_path, directories_result.error())
+                };
+            }
+            auto const excluded_directories_result{
+                load_directories(
+                    config_data,
+                    "excluded_directories",
+                    group.excluded_directories,
+                    false)
+            };
+            if (!excluded_directories_result) {
+                return std::unexpected{
+                    config_error(
+                        "解析配置文件失败",
+                        config_path,
+                        excluded_directories_result.error())
+                };
+            }
+            configuration.groups.push_back(std::move(group));
+            return configuration;
         }
-        return configuration;
+
+        return std::unexpected{
+            config_error("解析配置文件失败", config_path, "缺少 groups 或 directories")
+        };
     }
 
     export std::expected<void, std::string> save_configuration(
@@ -229,14 +479,21 @@ namespace file_monitor::core {
             }
         }
 
-        nlohmann::json config_data;
-        config_data["directories"] = configuration.directories |
-            std::views::transform(utils::path_to_utf8) |
-            std::ranges::to<std::vector<std::string>>();
+        auto groups_data{ nlohmann::json::array() };
+        for (auto const& group : configuration.groups) {
+            nlohmann::json group_data;
+            group_data["name"] = group.name;
+            group_data["directories"] = group.directories |
+                std::views::transform(utils::path_to_utf8) |
+                std::ranges::to<std::vector<std::string>>();
+            group_data["excluded_directories"] = group.excluded_directories |
+                std::views::transform(utils::path_to_utf8) |
+                std::ranges::to<std::vector<std::string>>();
+            groups_data.push_back(std::move(group_data));
+        }
 
-        config_data["excluded_directories"] = configuration.excluded_directories |
-            std::views::transform(utils::path_to_utf8) |
-            std::ranges::to<std::vector<std::string>>();
+        nlohmann::json config_data;
+        config_data["groups"] = std::move(groups_data);
 
         std::ofstream output{ config_path, std::ios::binary | std::ios::trunc };
         if (!output) {
@@ -257,7 +514,7 @@ namespace file_monitor::core {
     // directory. Both look at the file system, so call them when the
     // configuration changes rather than for every frame.
     export std::vector<std::string> monitored_directory_warnings(
-        Configuration const& configuration)
+        ConfigurationGroup const& configuration)
     {
         auto const& directories{ configuration.directories };
         std::vector<std::string> warnings;
@@ -269,7 +526,7 @@ namespace file_monitor::core {
     }
 
     export std::vector<std::string> excluded_directory_warnings(
-        Configuration const& configuration)
+        ConfigurationGroup const& configuration)
     {
         std::vector<std::string> warnings;
         warnings.reserve(configuration.excluded_directories.size());

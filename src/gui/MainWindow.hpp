@@ -1,6 +1,8 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,6 +34,12 @@ namespace file_monitor::gui {
         void DropFiles(std::vector<DroppedFile> const& files);
 
     private:
+        void renderGroupTree();
+        void renderGroupNode(std::size_t group_index);
+        void renderGroupRenameInput();
+        void renderGroupDirectories(std::size_t group_index);
+        void renderDeleteGroupPopup();
+        void openGroupLogDirectory(std::size_t group_index);
         void renderToolbar();
         void renderErrors();
         // Takes the place of the change table and the details while the table
@@ -46,10 +54,24 @@ namespace file_monitor::gui {
         void run(ChangeAction action);
         void showNotice(std::string_view text, bool failed = false);
         void openSettings();
+        void selectGroup(std::size_t group_index);
+        void addGroup();
+        void startRename(std::size_t group_index);
+        void commitRename();
+        void cancelRename();
+        void requestRemoveGroup(std::size_t group_index);
+        [[nodiscard]] bool removeRequestedGroup();
 
         core::MonitorSession m_session;
-        ChangeTable m_change_table{ m_session };
+        ChangeTable m_change_table{ m_session, 0 };
         SettingsWindow m_settings_window;
+        std::size_t m_selected_group{ 0 };
+        std::optional<std::size_t> m_renaming_group;
+        std::optional<std::size_t> m_group_to_remove;
+        std::string m_rename_text;
+        std::string m_rename_error;
+        bool m_focus_rename{ false };
+        bool m_open_delete_popup{ false };
         // The outcome of the last action, shown in the status bar for a few
         // seconds.
         std::string m_notice;

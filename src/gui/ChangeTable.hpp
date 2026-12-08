@@ -28,8 +28,11 @@ namespace file_monitor::gui {
     // sequence number for that.
     class ChangeTable final {
     public:
-        explicit ChangeTable(core::MonitorSession const& session);
+        ChangeTable(core::MonitorSession const& session, std::size_t group_index);
 
+        // Shows the changes of another group and forgets the selection, the
+        // scroll position and the filter.
+        void SetGroup(std::size_t group_index);
         // Changing the filter takes effect with the next Refresh().
         [[nodiscard]] core::ChangeFilter& Filter();
         // Brings the table up to date with the session and the filter. Call
@@ -63,6 +66,7 @@ namespace file_monitor::gui {
         [[nodiscard]] std::size_t rowAtOrAfter(std::uint64_t sequence) const;
 
         core::MonitorSession const& m_session;
+        std::size_t m_group_index;
         core::ChangeFilter m_filter;
         // Indices into m_session.Changes() of the changes that match the
         // filter, oldest first.

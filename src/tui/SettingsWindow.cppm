@@ -118,7 +118,7 @@ namespace file_monitor::tui {
 
         core::MonitorSession& m_session;
         std::function<void()> m_on_close;
-        core::Configuration m_pending_configuration;
+        core::ConfigurationGroup m_pending_configuration;
         DirectoryList m_monitored_list;
         DirectoryList m_excluded_list;
         Focus m_focus{ Focus::Monitored };

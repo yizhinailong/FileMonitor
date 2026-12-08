@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <filesystem>
 #include <format>
 #include <ranges>
 #include <string>
@@ -29,6 +30,10 @@ namespace file_monitor::gui {
         constexpr auto CLEAR_FILTERS_LABEL{ "清除过滤" };
         constexpr auto FILTER_HINT{ "过滤路径 (Ctrl+F)" };
         constexpr auto FILTER_WIDTH{ 220.0F };
+        constexpr auto GROUP_TREE_TITLE{ "配置组" };
+        constexpr auto ADD_GROUP_LABEL{ "添加" };
+        constexpr auto GROUP_TREE_WIDTH{ 240.0F };
+        constexpr auto DELETE_GROUP_POPUP{ "删除配置组###DeleteGroup" };
         constexpr auto NOTICE_DURATION{ std::chrono::seconds{ 3 } };
 
         struct MonitorState {
@@ -36,18 +41,18 @@ namespace file_monitor::gui {
             ImVec4 color;
         };
 
-        MonitorState monitor_state(core::MonitorSession const& session)
+        MonitorState monitor_state(core::MonitorSession const& session, std::size_t group_index)
         {
-            if (session.CurrentConfiguration().directories.empty()) {
+            if (session.GroupConfiguration(group_index).directories.empty()) {
                 return { "未监控", warning_color() };
             }
-            if (!session.MonitorError().empty()) {
+            if (!session.MonitorError(group_index).empty()) {
                 return { "出错", error_color() };
             }
             return { "监控中", success_color() };
         }
 
-        std::string directory_summary(core::Configuration const& configuration)
+        std::string directory_summary(core::ConfigurationGroup const& configuration)
         {
             if (configuration.excluded_directories.empty()) {
                 return std::format("{} 个文件夹", configuration.directories.size());
@@ -146,7 +151,10 @@ namespace file_monitor::gui {
             showNotice("只能拖入文件夹", true);
             return;
         }
-        m_settings_window.OpenWithDirectories(m_session.CurrentConfiguration(), std::move(directories));
+        m_settings_window.OpenWithDirectories(
+            m_selected_group,
+            m_session.GroupConfiguration(m_selected_group),
+            std::move(directories));
         showNotice("拖入的文件夹已加入监控列表，保存后生效");
     }
 
@@ -169,6 +177,18 @@ namespace file_monitor::gui {
         ImGui::PopStyleVar(2);
 
         handleShortcuts();
+
+        ImGui::BeginChild(
+            "GroupTree",
+            { GROUP_TREE_WIDTH, 0.0F },
+            ImGuiChildFlags_Borders,
+            ImGuiWindowFlags_NoScrollbar);
+        renderGroupTree();
+        ImGui::EndChild();
+
+        ImGui::SameLine();
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2{ 0.0F, 0.0F });
+        ImGui::BeginChild("MainPane", { 0.0F, 0.0F });
         renderToolbar();
         renderErrors();
         auto const& style{ ImGui::GetStyle() };
@@ -186,19 +206,209 @@ namespace file_monitor::gui {
                 style.ItemSpacing.y * (details_row_count - 1.0F) +
                 style.WindowPadding.y * 2.0F
             };
-            run(m_change_table.Render({ 0.0F, -(details_height + style.ItemSpacing.y + status_bar_height) }));
+            run(m_change_table.Render(
+                { 0.0F, -(details_height + style.ItemSpacing.y + status_bar_height) }));
             renderDetails(details_height);
         }
         renderStatusBar();
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
 
         m_settings_window.Render(m_session);
         ImGui::End();
     }
 
+    void MainWindow::renderGroupTree()
+    {
+        auto const title{ std::format("{}（{}）", GROUP_TREE_TITLE, m_session.GroupCount()) };
+        ImGui::AlignTextToFramePadding();
+        draw_text(title);
+        auto const add_width{ button_width(ADD_GROUP_LABEL) };
+        align_right(add_width);
+        if (ImGui::Button(ADD_GROUP_LABEL)) {
+            addGroup();
+        }
+        ImGui::SetItemTooltip("新建配置组");
+        ImGui::Separator();
+
+        ImGui::BeginChild("Groups", { 0.0F, 0.0F });
+        for (auto index{ std::size_t{ 0 } }; index < m_session.GroupCount(); ++index) {
+            renderGroupNode(index);
+        }
+        ImGui::EndChild();
+
+        if (std::exchange(m_open_delete_popup, false)) {
+            ImGui::OpenPopup(DELETE_GROUP_POPUP);
+        }
+        renderDeleteGroupPopup();
+    }
+
+    void MainWindow::renderGroupNode(std::size_t group_index)
+    {
+        auto const& group{ m_session.GroupConfiguration(group_index) };
+        ImGui::PushID(static_cast<int>(group_index));
+
+        if (m_renaming_group == group_index) {
+            renderGroupRenameInput();
+            ImGui::PopID();
+            return;
+        }
+
+        auto flags{ ImGuiTreeNodeFlags_OpenOnArrow |
+                    ImGuiTreeNodeFlags_SpanAvailWidth |
+                    ImGuiTreeNodeFlags_DefaultOpen };
+        if (group_index == m_selected_group) {
+            flags |= ImGuiTreeNodeFlags_Selected;
+        }
+
+        auto const text_color{
+            has_session_errors(m_session, group_index) ?
+                error_color() :
+                (group.directories.empty() ?
+                     ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) :
+                     ImGui::GetStyleColorVec4(ImGuiCol_Text))
+        };
+        ImGui::PushStyleColor(ImGuiCol_Text, text_color);
+        auto const open{ ImGui::TreeNodeEx("##Group", flags, "%s", group.name.c_str()) };
+        ImGui::PopStyleColor();
+
+        auto const tooltip{ std::format("{}\n右键重命名或删除", directory_summary(group)) };
+        ImGui::SetItemTooltip("%s", tooltip.c_str());
+
+        if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+            selectGroup(group_index);
+        }
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) {
+            selectGroup(group_index);
+        }
+        if (ImGui::BeginPopupContextItem("##GroupMenu")) {
+            if (ImGui::MenuItem("重命名")) {
+                startRename(group_index);
+            }
+            if (ImGui::MenuItem("打开日志文件夹")) {
+                openGroupLogDirectory(group_index);
+            }
+            ImGui::Separator();
+            auto const can_remove{ m_session.GroupCount() > 1 };
+            if (ImGui::MenuItem("删除配置组", nullptr, false, can_remove)) {
+                requestRemoveGroup(group_index);
+            }
+            if (!can_remove) {
+                ImGui::SetItemTooltip("至少保留一个配置组");
+            }
+            ImGui::EndPopup();
+        }
+
+        if (open) {
+            renderGroupDirectories(group_index);
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+
+    void MainWindow::renderGroupRenameInput()
+    {
+        ImGui::SetNextItemWidth(-1.0F);
+        if (m_focus_rename) {
+            ImGui::SetKeyboardFocusHere();
+            m_focus_rename = false;
+        }
+        auto const submitted{ ImGui::InputText(
+            "##Rename",
+            &m_rename_text,
+            ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll) };
+        auto const cancelled{ ImGui::IsKeyPressed(ImGuiKey_Escape, false) };
+        if (cancelled) {
+            cancelRename();
+        } else if (submitted || ImGui::IsItemDeactivated()) {
+            commitRename();
+        }
+        if (!m_rename_error.empty()) {
+            render_error(m_rename_error);
+        }
+    }
+
+    void MainWindow::renderGroupDirectories(std::size_t group_index)
+    {
+        auto const& directories{ m_session.GroupConfiguration(group_index).directories };
+        if (directories.empty()) {
+            draw_disabled_text("尚未添加文件夹");
+            return;
+        }
+
+        for (auto const [directory_index, directory] : std::views::enumerate(directories)) {
+            ImGui::PushID(static_cast<int>(directory_index));
+
+            auto const path_text{ core::utils::path_to_utf8(directory) };
+            auto const directory_name{ directory.filename() };
+            auto const name_text{
+                directory_name.empty() ?
+                    path_text :
+                    core::utils::path_to_utf8(directory_name)
+            };
+            auto flags{ ImGuiTreeNodeFlags_Leaf |
+                        ImGuiTreeNodeFlags_NoTreePushOnOpen |
+                        ImGuiTreeNodeFlags_SpanAvailWidth };
+            if (group_index == m_selected_group && m_filter_text == path_text) {
+                flags |= ImGuiTreeNodeFlags_Selected;
+            }
+
+            ImGui::TreeNodeEx("##Directory", flags, "%s", name_text.c_str());
+            if (ImGui::IsItemClicked()) {
+                selectGroup(group_index);
+                m_filter_text = path_text;
+                applyPathFilter();
+            }
+            ImGui::SetItemTooltip("%s", path_text.c_str());
+            ImGui::PopID();
+        }
+    }
+
+    void MainWindow::renderDeleteGroupPopup()
+    {
+        if (!m_group_to_remove) {
+            return;
+        }
+        if (!ImGui::BeginPopupModal(
+                DELETE_GROUP_POPUP,
+                nullptr,
+                ImGuiWindowFlags_AlwaysAutoResize)) {
+            m_group_to_remove.reset();
+            return;
+        }
+
+        auto const& group{ m_session.GroupConfiguration(*m_group_to_remove) };
+        ImGui::Text("确定删除配置组「%s」吗？", group.name.c_str());
+        draw_disabled_text("只删除配置，不会删除监控的文件夹。");
+        ImGui::Separator();
+
+        if (ImGui::Button("删除", { 120.0F, 0.0F })) {
+            if (removeRequestedGroup()) {
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("取消", { 120.0F, 0.0F })) {
+            m_group_to_remove.reset();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    void MainWindow::openGroupLogDirectory(std::size_t group_index)
+    {
+        auto const log_directory{ m_session.LogDirectory(group_index) };
+        if (core::show_in_explorer(core::utils::path_to_utf8(log_directory))) {
+            showNotice("已打开日志文件夹");
+        } else {
+            showNotice("无法打开日志文件夹", true);
+        }
+    }
+
     void MainWindow::renderToolbar()
     {
         std::array<std::size_t, core::FILE_CHANGE_STATUS_COUNT> counts{};
-        for (auto const& change : m_session.Changes()) {
+        for (auto const& change : m_session.Changes(m_selected_group)) {
             ++counts[static_cast<std::size_t>(std::to_underlying(change.status))];
         }
 
@@ -260,11 +470,11 @@ namespace file_monitor::gui {
 
     void MainWindow::renderErrors()
     {
-        if (!has_session_errors(m_session)) {
+        if (!has_session_errors(m_session, m_selected_group)) {
             return;
         }
         if (ImGui::BeginChild("Errors", { 0.0F, 0.0F }, ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
-            render_session_errors(m_session);
+            render_session_errors(m_session, m_selected_group);
         }
         ImGui::EndChild();
     }
@@ -272,8 +482,8 @@ namespace file_monitor::gui {
     void MainWindow::renderEmptyState(ImVec2 size)
     {
         if (ImGui::BeginChild("NoChanges", size, ImGuiChildFlags_Borders)) {
-            auto const monitoring{ !m_session.CurrentConfiguration().directories.empty() };
-            auto const filtered{ !m_session.Changes().empty() };
+            auto const monitoring{ !m_session.GroupConfiguration(m_selected_group).directories.empty() };
+            auto const filtered{ !m_session.Changes(m_selected_group).empty() };
             std::string_view message;
             if (filtered) {
                 message = "没有符合过滤条件的变更";
@@ -366,13 +576,13 @@ namespace file_monitor::gui {
     void MainWindow::renderStatusBar()
     {
         auto const& style{ ImGui::GetStyle() };
-        auto const state{ monitor_state(m_session) };
+        auto const state{ monitor_state(m_session, m_selected_group) };
         ImGui::AlignTextToFramePadding();
         draw_dot(state.color);
         ImGui::SameLine(0.0F, style.ItemInnerSpacing.x * 1.5F);
         draw_text(state.text);
         ImGui::SameLine(0.0F, style.ItemSpacing.x * 2.0F);
-        draw_disabled_text(directory_summary(m_session.CurrentConfiguration()));
+        draw_disabled_text(directory_summary(m_session.GroupConfiguration(m_selected_group)));
         if (!m_notice.empty()) {
             ImGui::SameLine(0.0F, style.ItemSpacing.x * 2.0F);
             ImGui::PushStyleColor(ImGuiCol_Text, m_notice_failed ? error_color() : success_color());
@@ -385,7 +595,10 @@ namespace file_monitor::gui {
         }
         auto const count_text{
             m_change_table.Filter().IsActive() ?
-                std::format("显示 {} / {} 条变更", m_change_table.RowCount(), m_session.Changes().size()) :
+                std::format(
+                    "显示 {} / {} 条变更",
+                    m_change_table.RowCount(),
+                    m_session.Changes(m_selected_group).size()) :
                 std::format("{} 条变更", m_change_table.RowCount())
         };
         ImGui::SameLine();
@@ -500,7 +713,101 @@ namespace file_monitor::gui {
 
     void MainWindow::openSettings()
     {
-        m_settings_window.Open(m_session.CurrentConfiguration());
+        m_settings_window.Open(
+            m_selected_group,
+            m_session.GroupConfiguration(m_selected_group));
+    }
+
+    void MainWindow::selectGroup(std::size_t group_index)
+    {
+        if (group_index == m_selected_group) {
+            return;
+        }
+        m_selected_group = group_index;
+        m_filter_text.clear();
+        m_change_table.SetGroup(group_index);
+        m_change_table.Refresh();
+    }
+
+    void MainWindow::addGroup()
+    {
+        auto const group_index{ m_session.GroupCount() };
+        if (!m_session.AddGroup()) {
+            showNotice(m_session.ConfigurationError(), true);
+            return;
+        }
+        m_selected_group = group_index;
+        m_filter_text.clear();
+        m_change_table.SetGroup(group_index);
+        m_change_table.Refresh();
+        startRename(group_index);
+    }
+
+    void MainWindow::startRename(std::size_t group_index)
+    {
+        m_renaming_group = group_index;
+        m_rename_text = m_session.GroupConfiguration(group_index).name;
+        m_rename_error.clear();
+        m_focus_rename = true;
+    }
+
+    void MainWindow::commitRename()
+    {
+        if (!m_renaming_group) {
+            return;
+        }
+        if (!m_session.RenameGroup(*m_renaming_group, m_rename_text)) {
+            m_rename_error = m_session.ConfigurationError();
+            return;
+        }
+        m_renaming_group.reset();
+        m_rename_error.clear();
+        showNotice("已重命名配置组");
+    }
+
+    void MainWindow::cancelRename()
+    {
+        m_renaming_group.reset();
+        m_rename_text.clear();
+        m_rename_error.clear();
+    }
+
+    void MainWindow::requestRemoveGroup(std::size_t group_index)
+    {
+        m_group_to_remove = group_index;
+        m_open_delete_popup = true;
+    }
+
+    bool MainWindow::removeRequestedGroup()
+    {
+        if (!m_group_to_remove) {
+            return false;
+        }
+        auto const group_index{ *m_group_to_remove };
+        if (!m_session.RemoveGroup(group_index)) {
+            return false;
+        }
+        m_group_to_remove.reset();
+
+        if (m_renaming_group) {
+            if (*m_renaming_group == group_index) {
+                cancelRename();
+            } else if (*m_renaming_group > group_index) {
+                --*m_renaming_group;
+            }
+        }
+
+        auto selected_group{ m_selected_group };
+        if (selected_group > group_index) {
+            --selected_group;
+        }
+        selected_group = std::min(selected_group, m_session.GroupCount() - 1);
+        m_selected_group = selected_group;
+        m_filter_text.clear();
+        m_change_table.SetGroup(selected_group);
+        m_change_table.Refresh();
+        showNotice("已删除配置组");
+        return true;
     }
 
 } // namespace file_monitor::gui

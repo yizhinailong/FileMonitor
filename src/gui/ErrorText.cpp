@@ -26,18 +26,18 @@ namespace file_monitor::gui {
         render_error(std::format("{}：{}", label, message));
     }
 
-    void render_session_errors(core::MonitorSession const& session)
+    void render_session_errors(core::MonitorSession const& session, std::size_t group_index)
     {
-        render_error("监控失败", session.MonitorError());
+        render_error("监控失败", session.MonitorError(group_index));
         render_error("配置失败", session.ConfigurationError());
-        render_error("日志失败", session.LogError());
+        render_error("日志失败", session.LogError(group_index));
     }
 
-    bool has_session_errors(core::MonitorSession const& session)
+    bool has_session_errors(core::MonitorSession const& session, std::size_t group_index)
     {
-        return !session.MonitorError().empty() ||
+        return !session.MonitorError(group_index).empty() ||
             !session.ConfigurationError().empty() ||
-            !session.LogError().empty();
+            !session.LogError(group_index).empty();
     }
 
 } // namespace file_monitor::gui

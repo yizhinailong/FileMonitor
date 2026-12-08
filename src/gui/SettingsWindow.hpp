@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -31,11 +32,12 @@ namespace file_monitor::gui {
         // Shows the window from the next Render() on. It can be called from
         // anywhere, unlike ImGui::OpenPopup(), which has to run where the
         // popup is drawn.
-        void Open(core::Configuration const& configuration);
+        void Open(std::size_t group_index, core::ConfigurationGroup const& configuration);
         // Opens the window with these directories added to the monitored ones,
         // waiting to be saved.
         void OpenWithDirectories(
-            core::Configuration const& configuration,
+            std::size_t group_index,
+            core::ConfigurationGroup const& configuration,
             std::vector<std::filesystem::path> directories);
         [[nodiscard]] bool IsOpen() const;
         // Adds the dropped folders, which were dropped on the window, to the
@@ -74,10 +76,11 @@ namespace file_monitor::gui {
         // click.
         void cancel();
 
-        core::Configuration m_pending_configuration;
+        std::size_t m_group_index{ 0 };
+        core::ConfigurationGroup m_pending_configuration;
         // The configuration when the window opened, which unsaved changes are
         // compared with.
-        core::Configuration m_saved_configuration;
+        core::ConfigurationGroup m_saved_configuration;
         std::vector<std::string> m_monitored_warnings;
         std::vector<std::string> m_excluded_warnings;
         std::string m_drop_error;

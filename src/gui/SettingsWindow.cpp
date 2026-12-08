@@ -66,8 +66,11 @@ namespace file_monitor::gui {
         m_parent_window = window;
     }
 
-    void SettingsWindow::Open(core::Configuration const& configuration)
+    void SettingsWindow::Open(
+        std::size_t group_index,
+        core::ConfigurationGroup const& configuration)
     {
+        m_group_index = group_index;
         m_pending_configuration = configuration;
         m_saved_configuration = configuration;
         m_monitored_editor = {};
@@ -80,10 +83,11 @@ namespace file_monitor::gui {
     }
 
     void SettingsWindow::OpenWithDirectories(
-        core::Configuration const& configuration,
+        std::size_t group_index,
+        core::ConfigurationGroup const& configuration,
         std::vector<std::filesystem::path> directories)
     {
-        Open(configuration);
+        Open(group_index, configuration);
         for (auto& directory : directories) {
             core::add_directory(m_pending_configuration.directories, std::move(directory));
         }
@@ -164,8 +168,16 @@ namespace file_monitor::gui {
             }
         }
 
+        ImGui::AlignTextToFramePadding();
+        draw_disabled_text("配置组名称");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1.0F);
+        if (ImGui::InputText("##GroupName", &m_pending_configuration.name)) {
+            markChanged();
+        }
+
         render_error("选择文件夹失败", m_dialog_error_message);
-        render_session_errors(session);
+        render_session_errors(session, m_group_index);
         if (hasUnsavedChanges()) {
             auto const note{ "有未保存的修改" };
             align_right(text_width(note));
@@ -427,13 +439,12 @@ namespace file_monitor::gui {
 
     bool SettingsWindow::hasUnsavedChanges() const
     {
-        return m_pending_configuration.directories != m_saved_configuration.directories ||
-            m_pending_configuration.excluded_directories != m_saved_configuration.excluded_directories;
+        return m_pending_configuration != m_saved_configuration;
     }
 
     void SettingsWindow::save(core::MonitorSession& session)
     {
-        if (session.SaveConfiguration(m_pending_configuration)) {
+        if (session.SaveGroupConfiguration(m_group_index, m_pending_configuration)) {
             m_saved_configuration = m_pending_configuration;
             m_confirm_discard = false;
             m_open = false;

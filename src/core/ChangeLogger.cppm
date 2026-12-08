@@ -56,6 +56,17 @@ namespace file_monitor::core {
         ChangeLogger& operator=(ChangeLogger const&) = delete;
         ChangeLogger& operator=(ChangeLogger&&) = delete;
 
+        void SetLogDirectory(std::filesystem::path log_directory)
+        {
+            if (m_log_directory == log_directory) {
+                return;
+            }
+            m_log_directory = std::move(log_directory);
+            m_logger.reset();
+            m_current_date.clear();
+            m_error_message.clear();
+        }
+
         std::expected<void, std::string> Write(std::span<FileChange const> changes)
         {
             for (auto const& change : changes) {

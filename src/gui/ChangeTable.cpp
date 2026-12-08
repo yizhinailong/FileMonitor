@@ -37,8 +37,25 @@ namespace file_monitor::gui {
 
     } // namespace
 
-    ChangeTable::ChangeTable(core::MonitorSession const& session)
-        : m_session{ session } {}
+    ChangeTable::ChangeTable(core::MonitorSession const& session, std::size_t group_index)
+        : m_session{ session }, m_group_index{ group_index } {}
+
+    void ChangeTable::SetGroup(std::size_t group_index)
+    {
+        m_group_index = group_index;
+        m_filter.Clear();
+        m_rows.clear();
+        m_selected_sequence.reset();
+        m_end_sequence = 0;
+        m_unseen_sequence = 0;
+        m_follows_latest = true;
+        m_scroll_to_latest = false;
+        m_reveal_frame_count = 0;
+        m_top_sequence = 0;
+        m_top_offset = 0.0F;
+        m_scroll_y = 0.0F;
+        m_row_height = 0.0F;
+    }
 
     core::ChangeFilter& ChangeTable::Filter()
     {
@@ -47,8 +64,8 @@ namespace file_monitor::gui {
 
     void ChangeTable::Refresh()
     {
-        auto const changes{ m_session.Changes() };
-        auto const first_sequence{ m_session.FirstChangeSequence() };
+        auto const changes{ m_session.Changes(m_group_index) };
+        auto const first_sequence{ m_session.FirstChangeSequence(m_group_index) };
         // None of the changes of the last refresh is left, for example because
         // saving the settings cleared the list: follow the new changes.
         if (first_sequence >= m_end_sequence) {
@@ -79,8 +96,8 @@ namespace file_monitor::gui {
 
     ChangeAction ChangeTable::Render(ImVec2 size)
     {
-        auto const changes{ m_session.Changes() };
-        auto const first_sequence{ m_session.FirstChangeSequence() };
+        auto const changes{ m_session.Changes(m_group_index) };
+        auto const first_sequence{ m_session.FirstChangeSequence(m_group_index) };
         auto const row_count{ m_rows.size() };
 
         // Dropping the oldest changes moves the remaining rows up. While
@@ -162,7 +179,7 @@ namespace file_monitor::gui {
 
     core::FileChange const* ChangeTable::SelectedChange() const
     {
-        auto const first_sequence{ m_session.FirstChangeSequence() };
+        auto const first_sequence{ m_session.FirstChangeSequence(m_group_index) };
         if (!m_selected_sequence || *m_selected_sequence < first_sequence || *m_selected_sequence >= m_end_sequence) {
             return nullptr;
         }
@@ -171,7 +188,7 @@ namespace file_monitor::gui {
         if (row == m_rows.end() || *row != index) {
             return nullptr;
         }
-        return &m_session.Changes()[index];
+        return &m_session.Changes(m_group_index)[index];
     }
 
     std::size_t ChangeTable::RowCount() const
@@ -189,7 +206,7 @@ namespace file_monitor::gui {
         if (m_follows_latest) {
             return 0;
         }
-        auto const first_sequence{ m_session.FirstChangeSequence() };
+        auto const first_sequence{ m_session.FirstChangeSequence(m_group_index) };
         auto const first_unseen{ std::max(m_unseen_sequence, first_sequence) };
         auto const first_row{ std::ranges::lower_bound(m_rows, static_cast<std::size_t>(first_unseen - first_sequence)) };
         return static_cast<std::size_t>(m_rows.end() - first_row);
@@ -197,7 +214,7 @@ namespace file_monitor::gui {
 
     ChangeAction ChangeTable::renderRow(std::size_t row)
     {
-        auto const& change{ m_session.Changes()[m_rows[row]] };
+        auto const& change{ m_session.Changes(m_group_index)[m_rows[row]] };
         auto const sequence{ rowSequence(row) };
 
         auto action{ ChangeAction::None };
@@ -311,17 +328,17 @@ namespace file_monitor::gui {
 
     std::size_t ChangeTable::selectedChangeIndex() const
     {
-        return static_cast<std::size_t>(*m_selected_sequence - m_session.FirstChangeSequence());
+        return static_cast<std::size_t>(*m_selected_sequence - m_session.FirstChangeSequence(m_group_index));
     }
 
     std::uint64_t ChangeTable::rowSequence(std::size_t row) const
     {
-        return m_session.FirstChangeSequence() + m_rows[row];
+        return m_session.FirstChangeSequence(m_group_index) + m_rows[row];
     }
 
     std::size_t ChangeTable::rowAtOrAfter(std::uint64_t sequence) const
     {
-        auto const first_sequence{ m_session.FirstChangeSequence() };
+        auto const first_sequence{ m_session.FirstChangeSequence(m_group_index) };
         if (sequence <= first_sequence) {
             return 0;
         }
