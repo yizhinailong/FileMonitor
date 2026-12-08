@@ -5,6 +5,7 @@ import file_monitor.core;
 import ftxui;
 import :change_list;
 import :clipboard;
+import :group_bar;
 import :key_hint_bar;
 import :settings_window;
 import :text_layout;
@@ -30,12 +31,12 @@ namespace file_monitor::tui {
             ftxui::Color background;
         };
 
-        MonitorState monitor_state(core::MonitorSession const& session)
+        MonitorState monitor_state(core::MonitorSession const& session, std::size_t group_index)
         {
-            if (session.CurrentConfiguration().directories.empty()) {
+            if (session.GroupConfiguration(group_index).directories.empty()) {
                 return { "未监控", ftxui::Color::Black, ftxui::Color::Yellow };
             }
-            if (!session.MonitorError().empty()) {
+            if (!session.MonitorError(group_index).empty()) {
                 return { "出错", ftxui::Color::White, ftxui::Color::Red };
             }
             return { "监控中", ftxui::Color::Black, ftxui::Color::Green };
@@ -74,12 +75,17 @@ namespace file_monitor::tui {
         MainWindow(core::MonitorSession& session, std::function<void()> on_quit)
             : m_session{ session },
               m_on_quit{ std::move(on_quit) },
-              m_change_list{ session },
+              m_change_list{ session, 0 },
+              m_group_bar{},
               m_key_hints{ keyHints() },
               m_filter_hints{ filterHints() },
               m_filter_input{ makeFilterInput() }
         {
-            m_settings_window = ftxui::Make<SettingsWindow>(m_session, [this] { closeSettings(); });
+            m_settings_window = ftxui::Make<SettingsWindow>(
+                m_session,
+                [this](std::size_t group_index, bool groups_changed) {
+                    closeSettings(group_index, groups_changed);
+                });
 
             auto main_view{ ftxui::Renderer([this] { return renderMainView(); }) };
             // Settings take the whole screen: a dialog over the change table would
@@ -109,6 +115,9 @@ namespace file_monitor::tui {
         core::MonitorSession& m_session;
         std::function<void()> m_on_quit;
         ChangeList m_change_list;
+        GroupBar m_group_bar;
+        std::size_t m_selected_group{ 0 };
+        std::size_t m_group_count_before_settings{ 0 };
         KeyHintBar m_key_hints;
         KeyHintBar m_filter_hints;
         std::string m_filter_text;
@@ -131,6 +140,14 @@ namespace file_monitor::tui {
             }
             if (event == ftxui::Event::Character('s')) {
                 openSettings();
+                return true;
+            }
+            if (event == ftxui::Event::Character('[')) {
+                switchGroup(-1);
+                return true;
+            }
+            if (event == ftxui::Event::Character(']')) {
+                switchGroup(1);
                 return true;
             }
             if (event == ftxui::Event::Character('y')) {
@@ -156,7 +173,10 @@ namespace file_monitor::tui {
                     return true;
                 }
             }
-            return onStatusClick(event) || m_key_hints.OnEvent(event) || m_change_list.OnEvent(event);
+            return onGroupClick(event) ||
+                onStatusClick(event) ||
+                m_key_hints.OnEvent(event) ||
+                m_change_list.OnEvent(event);
         }
 
         bool onFilterEvent(ftxui::Event event)
@@ -170,11 +190,30 @@ namespace file_monitor::tui {
                 return true;
             }
             if (event.is_mouse()) {
-                return onStatusClick(event) || m_filter_hints.OnEvent(event) || m_change_list.OnEvent(event);
+                return onGroupClick(event) ||
+                    onStatusClick(event) ||
+                    m_filter_hints.OnEvent(event) ||
+                    m_change_list.OnEvent(event);
             }
             // Keys the input does not use, such as ↑ and ↓, still move the
             // selection.
             return m_filter_input->OnEvent(event) || m_change_list.OnEvent(event);
+        }
+
+        bool onGroupClick(ftxui::Event event)
+        {
+            if (!event.is_mouse()) {
+                return false;
+            }
+            auto const& mouse{ event.mouse() };
+            if (mouse.button != ftxui::Mouse::Left || mouse.motion != ftxui::Mouse::Pressed) {
+                return false;
+            }
+            if (auto const group_index{ m_group_bar.ClickedGroup(mouse.x, mouse.y) }) {
+                selectGroup(*group_index);
+                return true;
+            }
+            return false;
         }
 
         bool onStatusClick(ftxui::Event event)
@@ -198,9 +237,13 @@ namespace file_monitor::tui {
         ftxui::Element renderMainView()
         {
             auto const width{ page_width() };
-            ftxui::Elements rows{ renderHeader(width), ftxui::separatorLight() };
-            if (has_session_errors(m_session)) {
-                rows.push_back(session_error_text(m_session));
+            ftxui::Elements rows{
+                renderHeader(width),
+                renderGroupBar(width),
+                ftxui::separatorLight(),
+            };
+            if (has_session_errors(m_session, m_selected_group)) {
+                rows.push_back(session_error_text(m_session, m_selected_group));
                 rows.push_back(ftxui::separatorLight());
             }
             rows.push_back(m_change_list.Render(width) | ftxui::flex);
@@ -210,10 +253,20 @@ namespace file_monitor::tui {
             return page(ftxui::vbox(std::move(rows)));
         }
 
+        ftxui::Element renderGroupBar(int width)
+        {
+            auto const title{ std::string{ "配置组 " } };
+            auto const title_width{ ftxui::string_width(title) };
+            return ftxui::hbox({
+                ftxui::text(title) | ftxui::bold,
+                m_group_bar.Render(m_session, m_selected_group, std::max(width - title_width, 0)) | ftxui::xflex,
+            });
+        }
+
         ftxui::Element renderHeader(int width)
         {
-            auto const& configuration{ m_session.CurrentConfiguration() };
-            auto const state{ monitor_state(m_session) };
+            auto const& configuration{ m_session.GroupConfiguration(m_selected_group) };
+            auto const state{ monitor_state(m_session, m_selected_group) };
             auto const badge{ std::format(" {} ", state.text) };
             auto const summary{
                 configuration.excluded_directories.empty() ?
@@ -239,7 +292,7 @@ namespace file_monitor::tui {
             // The number of changes per status. A status hidden by the filter
             // loses its color.
             std::array<std::size_t, core::FILE_CHANGE_STATUS_COUNT> counts{};
-            for (auto const& change : m_session.Changes()) {
+            for (auto const& change : m_session.Changes(m_selected_group)) {
                 ++counts[status_index(change.status)];
             }
             Line count_line;
@@ -283,7 +336,9 @@ namespace file_monitor::tui {
                 status += std::format("  {}/{}", m_change_list.SelectedPosition(), m_change_list.RowCount());
             }
             if (m_change_list.IsFiltered()) {
-                status += std::format("，共 {}", m_session.Changes().size());
+                status += std::format(
+                    "，共 {}",
+                    m_session.Changes(m_selected_group).size());
             }
 
             Line left;
@@ -307,7 +362,10 @@ namespace file_monitor::tui {
 
         ftxui::Element renderFilterFooter(int width)
         {
-            auto status{ std::format("匹配 {}/{}", m_change_list.RowCount(), m_session.Changes().size()) };
+            auto status{ std::format(
+                "匹配 {}/{}",
+                m_change_list.RowCount(),
+                m_session.Changes(m_selected_group).size()) };
             auto const hints_width{ std::max(width / 2 - ftxui::string_width(status) - GAP, 0) };
             return ftxui::hbox({
                 ftxui::text("过滤 > ") | ftxui::bold,
@@ -323,8 +381,10 @@ namespace file_monitor::tui {
         {
             auto const is_filtered{ [this] { return m_change_list.IsFiltered(); } };
             auto const has_selection{ [this] { return m_change_list.SelectedChange() != nullptr; } };
+            auto const has_groups{ [this] { return m_session.GroupCount() > 1; } };
             return {
                 { .key = "↑↓", .label = "选择", .priority = 4 },
+                { .key = "[/]", .label = "配置组", .action = [this] { switchGroup(1); }, .priority = 3, .available = has_groups },
                 { .key = "/", .label = "过滤", .action = [this] { m_editing_filter = true; }, .priority = 3 },
                 { .key = "1-5", .label = "状态", .priority = 1 },
                 { .key = "0", .label = "清除过滤", .action = [this] { clearFilters(); }, .priority = 3, .available = is_filtered },
@@ -398,15 +458,51 @@ namespace file_monitor::tui {
             m_notice = m_notice_failed ? "无法打开资源管理器" : "已在资源管理器中打开";
         }
 
+        void switchGroup(std::ptrdiff_t delta)
+        {
+            auto const group_count{ m_session.GroupCount() };
+            if (group_count <= 1) {
+                return;
+            }
+            auto group_index{ m_selected_group };
+            if (delta < 0) {
+                group_index = group_index == 0 ? group_count - 1 : group_index - 1;
+            } else {
+                group_index = (group_index + 1) % group_count;
+            }
+            selectGroup(group_index);
+        }
+
+        void selectGroup(std::size_t group_index)
+        {
+            if (group_index == m_selected_group) {
+                return;
+            }
+            m_selected_group = group_index;
+            m_filter_text.clear();
+            m_editing_filter = false;
+            m_change_list.SetGroup(group_index);
+        }
+
         void openSettings()
         {
-            m_settings_window->Open();
+            m_group_count_before_settings = m_session.GroupCount();
+            m_settings_window->Open(m_selected_group);
             m_page = SETTINGS_PAGE;
         }
 
-        void closeSettings()
+        void closeSettings(std::size_t group_index, bool groups_changed)
         {
             m_page = MAIN_PAGE;
+            group_index = std::min(group_index, m_session.GroupCount() - 1);
+            if (group_index != m_selected_group ||
+                groups_changed ||
+                m_session.GroupCount() != m_group_count_before_settings) {
+                m_selected_group = group_index;
+                m_filter_text.clear();
+                m_editing_filter = false;
+                m_change_list.SetGroup(group_index);
+            }
         }
     };
 

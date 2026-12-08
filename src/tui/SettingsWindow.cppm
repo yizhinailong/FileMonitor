@@ -4,6 +4,7 @@ import std;
 import file_monitor.core;
 import ftxui;
 import :directory_list;
+import :group_bar;
 import :key_hint_bar;
 import :path_completion;
 import :widgets;
@@ -13,6 +14,7 @@ namespace file_monitor::tui {
     namespace {
 
         constexpr auto GAP{ 2 };
+        constexpr std::string_view UNSAVED_GROUP_MESSAGE{ "有未保存的修改，先保存或取消" };
 
         bool is_click(ftxui::Event event)
         {
@@ -23,33 +25,29 @@ namespace file_monitor::tui {
 
     } // namespace
 
-    // The settings page shows the monitored and the excluded directories
-    // above one input that adds a directory to either list.
+    // The settings page shows the configuration groups as tabs, the monitored
+    // and the excluded directories of the selected group, and one input that
+    // adds a directory to either list or renames the group.
     export class SettingsWindow final : public ftxui::ComponentBase {
     public:
         SettingsWindow(
             core::MonitorSession& session,
-            std::function<void()> on_close) : m_session{ session },
-                                              m_on_close{ std::move(on_close) },
-                                              m_monitored_list{ m_pending_configuration.directories, "监控文件夹" },
-                                              m_excluded_list{ m_pending_configuration.excluded_directories, "不监控文件夹" },
-                                              m_input_field{ makeInputField() },
-                                              m_list_hints{ listHints() },
-                                              m_input_hints{ inputHints() } {}
+            std::function<void(std::size_t, bool)> on_close)
+            : m_session{ session },
+              m_on_close{ std::move(on_close) },
+              m_monitored_list{ m_pending_configuration.directories, "监控文件夹" },
+              m_excluded_list{ m_pending_configuration.excluded_directories, "不监控文件夹" },
+              m_input_field{ makeInputField() },
+              m_list_hints{ listHints() },
+              m_input_hints{ inputHints() },
+              m_rename_hints{ renameHints() } {}
 
-        void Open()
+        void Open(std::size_t group_index)
         {
-            m_pending_configuration = m_session.CurrentConfiguration();
-            m_monitored_list.Reset();
-            m_excluded_list.Reset();
-            m_input.clear();
-            m_input_cursor = 0;
-            m_input_error.clear();
-            m_confirm_discard = false;
-            m_target = Focus::Monitored;
-            // Without a monitored folder, adding one is the only thing to do.
+            m_groups_changed = false;
+            loadGroup(std::min(group_index, m_session.GroupCount() - 1));
             m_focus = m_pending_configuration.directories.empty() ? Focus::Input : Focus::Monitored;
-            refreshWarnings();
+            m_target = Focus::Monitored;
         }
 
         ftxui::Element OnRender() override
@@ -62,10 +60,11 @@ namespace file_monitor::tui {
             };
             ftxui::Elements rows{
                 ftxui::hbox({ ftxui::text("设置") | ftxui::bold, ftxui::filler(), std::move(title) }),
+                renderGroupBar(width),
                 ftxui::separatorLight(),
             };
-            if (has_session_errors(m_session)) {
-                rows.push_back(session_error_text(m_session));
+            if (has_session_errors(m_session, m_group_index)) {
+                rows.push_back(session_error_text(m_session, m_group_index));
                 rows.push_back(ftxui::separatorLight());
             }
             rows.push_back(m_monitored_list.Render(m_focus == Focus::Monitored, width) | ftxui::flex);
@@ -94,6 +93,9 @@ namespace file_monitor::tui {
         {
             m_cancel_requested = false;
             auto const user_input{ is_user_input(event) };
+            if (user_input) {
+                m_message.clear();
+            }
             auto const handled{ handleEvent(std::move(event)) };
             // Anything but a second Esc withdraws the request to discard changes.
             if (user_input && !m_cancel_requested) {
@@ -117,10 +119,12 @@ namespace file_monitor::tui {
         };
 
         core::MonitorSession& m_session;
-        std::function<void()> m_on_close;
+        std::function<void(std::size_t, bool)> m_on_close;
+        std::size_t m_group_index{ 0 };
         core::ConfigurationGroup m_pending_configuration;
         DirectoryList m_monitored_list;
         DirectoryList m_excluded_list;
+        GroupBar m_group_bar;
         Focus m_focus{ Focus::Monitored };
         // The list that the input adds to.
         Focus m_target{ Focus::Monitored };
@@ -132,16 +136,29 @@ namespace file_monitor::tui {
         std::vector<std::string> m_completions;
         ftxui::Component m_input_field;
         ftxui::Box m_input_box{ .x_min = 0, .x_max = -1, .y_min = 0, .y_max = -1 };
+        bool m_renaming_group{ false };
         bool m_confirm_discard{ false };
         bool m_cancel_requested{ false };
+        bool m_groups_changed{ false };
+        std::string m_message;
         KeyHintBar m_list_hints;
         KeyHintBar m_input_hints;
+        KeyHintBar m_rename_hints;
 
         bool handleEvent(ftxui::Event event)
         {
             if (event == ftxui::Event::CtrlS) {
+                if (m_renaming_group) {
+                    commitRename();
+                    if (m_renaming_group) {
+                        return true;
+                    }
+                }
                 save();
                 return true;
+            }
+            if (m_renaming_group) {
+                return onRenameEvent(std::move(event));
             }
             if (is_click(event) && onClick(event)) {
                 return true;
@@ -149,10 +166,46 @@ namespace file_monitor::tui {
             return m_focus == Focus::Input ? onInputEvent(std::move(event)) : onListEvent(std::move(event));
         }
 
+        bool onRenameEvent(ftxui::Event event)
+        {
+            if (event == ftxui::Event::Escape) {
+                cancelRename();
+                return true;
+            }
+            if (event == ftxui::Event::Return) {
+                commitRename();
+                return true;
+            }
+            if (event.is_mouse()) {
+                return false;
+            }
+            return m_input_field->OnEvent(std::move(event));
+        }
+
         bool onListEvent(ftxui::Event event)
         {
             if (event == ftxui::Event::Escape) {
                 cancel();
+                return true;
+            }
+            if (event == ftxui::Event::Character('[')) {
+                switchGroup(-1);
+                return true;
+            }
+            if (event == ftxui::Event::Character(']')) {
+                switchGroup(1);
+                return true;
+            }
+            if (event == ftxui::Event::Character('n')) {
+                addGroup();
+                return true;
+            }
+            if (event == ftxui::Event::Character('r')) {
+                startRename();
+                return true;
+            }
+            if (event == ftxui::Event::Character('x')) {
+                removeGroup();
                 return true;
             }
             if (event == ftxui::Event::Tab || event == ftxui::Event::TabReverse) {
@@ -195,11 +248,15 @@ namespace file_monitor::tui {
 
         bool onClick(ftxui::Event event)
         {
-            auto& hints{ m_focus == Focus::Input ? m_input_hints : m_list_hints };
+            auto& hints{ activeHints() };
             if (hints.OnEvent(event)) {
                 return true;
             }
             auto const& mouse{ event.mouse() };
+            if (auto const group_index{ m_group_bar.ClickedGroup(mouse.x, mouse.y) }) {
+                selectGroup(*group_index);
+                return true;
+            }
             if (m_monitored_list.OnClick(mouse.x, mouse.y)) {
                 m_focus = m_target = Focus::Monitored;
                 return true;
@@ -215,9 +272,23 @@ namespace file_monitor::tui {
             return false;
         }
 
+        ftxui::Element renderGroupBar(int width)
+        {
+            auto const title{ std::string{ "配置组 " } };
+            auto const title_width{ ftxui::string_width(title) };
+            return ftxui::hbox({
+                ftxui::text(title) | ftxui::bold,
+                m_group_bar.Render(m_session, m_group_index, std::max(width - title_width, 0)) | ftxui::xflex,
+            });
+        }
+
         ftxui::Element renderInputLine()
         {
-            auto label{ ftxui::text(std::format("添加到{} > ", targetList().Title())) | ftxui::bold };
+            auto label{
+                m_renaming_group ?
+                    ftxui::text("配置组名称 > ") | ftxui::bold :
+                    ftxui::text(std::format("添加到{} > ", targetList().Title())) | ftxui::bold
+            };
             auto input{
                 m_focus == Focus::Input ?
                     m_input_field->Render() :
@@ -229,21 +300,38 @@ namespace file_monitor::tui {
 
         ftxui::Element renderFooter(int width)
         {
-            std::string_view const status{ m_confirm_discard ? "有未保存的修改，再按 Esc 放弃" : "" };
-            auto& hints{ m_focus == Focus::Input ? m_input_hints : m_list_hints };
+            auto const status{
+                m_confirm_discard ?
+                    std::string{ "有未保存的修改，再按 Esc 放弃" } :
+                    m_message
+            };
+            auto& hints{ activeHints() };
             auto const hints_width{ std::max(width - ftxui::string_width(status) - GAP, 0) };
             return ftxui::hbox({
                 hints.Render(hints_width),
                 ftxui::filler(),
-                ftxui::text(std::string{ status }) | ftxui::color(ftxui::Color::Yellow),
+                ftxui::text(status) | ftxui::color(ftxui::Color::Yellow),
             });
+        }
+
+        KeyHintBar& activeHints()
+        {
+            if (m_renaming_group) {
+                return m_rename_hints;
+            }
+            return m_focus == Focus::Input ? m_input_hints : m_list_hints;
         }
 
         std::vector<KeyHint> listHints()
         {
             auto const has_directories{ [this] { return !targetList().Directories().empty(); } };
+            auto const has_groups{ [this] { return m_session.GroupCount() > 1; } };
             return {
                 { .key = "↑↓", .label = "选择", .priority = 3 },
+                { .key = "[/]", .label = "切换组", .action = [this] { switchGroup(1); }, .priority = 2, .available = has_groups },
+                { .key = "n", .label = "新建组", .action = [this] { addGroup(); }, .priority = 2 },
+                { .key = "r", .label = "重命名组", .action = [this] { startRename(); }, .priority = 1 },
+                { .key = "x", .label = "删除组", .action = [this] { removeGroup(); }, .priority = 1, .available = has_groups },
                 { .key = "Tab", .label = "切换列表", .action = [this] { switchList(); }, .priority = 2 },
                 { .key = "a", .label = "添加", .action = [this] { focusInput(); }, .priority = 5 },
                 { .key = "Delete", .label = "删除", .action = [this] { removeSelectedDirectory(); }, .priority = 4, .available = has_directories },
@@ -260,6 +348,14 @@ namespace file_monitor::tui {
             hints.push_back({ .key = "Esc", .label = "返回列表", .action = [this] { focusList(); }, .priority = 4 });
             hints.push_back({ .key = "Ctrl+S", .label = "保存", .action = [this] { save(); }, .priority = 5 });
             return hints;
+        }
+
+        std::vector<KeyHint> renameHints()
+        {
+            return {
+                { .key = "Enter", .label = "确定", .action = [this] { commitRename(); }, .priority = 5 },
+                {   .key = "Esc", .label = "取消", .action = [this] { cancelRename(); }, .priority = 5 },
+            };
         }
 
         ftxui::Component makeInputField()
@@ -356,6 +452,125 @@ namespace file_monitor::tui {
             refreshWarnings();
         }
 
+        void switchGroup(std::ptrdiff_t delta)
+        {
+            auto const group_count{ m_session.GroupCount() };
+            if (group_count <= 1) {
+                return;
+            }
+            auto group_index{ m_group_index };
+            if (delta < 0) {
+                group_index = group_index == 0 ? group_count - 1 : group_index - 1;
+            } else {
+                group_index = (group_index + 1) % group_count;
+            }
+            selectGroup(group_index);
+        }
+
+        void selectGroup(std::size_t group_index)
+        {
+            if (group_index == m_group_index) {
+                return;
+            }
+            if (hasUnsavedChanges()) {
+                m_message = UNSAVED_GROUP_MESSAGE;
+                return;
+            }
+            loadGroup(group_index);
+        }
+
+        void loadGroup(std::size_t group_index)
+        {
+            m_group_index = group_index;
+            m_pending_configuration = m_session.GroupConfiguration(group_index);
+            m_monitored_list.Reset();
+            m_excluded_list.Reset();
+            m_input.clear();
+            m_input_cursor = 0;
+            m_input_error.clear();
+            m_completions.clear();
+            m_renaming_group = false;
+            m_confirm_discard = false;
+            m_cancel_requested = false;
+            m_message.clear();
+            refreshWarnings();
+        }
+
+        void addGroup()
+        {
+            if (hasUnsavedChanges()) {
+                m_message = UNSAVED_GROUP_MESSAGE;
+                return;
+            }
+            if (!m_session.AddGroup()) {
+                m_message = m_session.ConfigurationError();
+                return;
+            }
+            m_groups_changed = true;
+            loadGroup(m_session.GroupCount() - 1);
+            startRename();
+        }
+
+        void removeGroup()
+        {
+            if (hasUnsavedChanges()) {
+                m_message = UNSAVED_GROUP_MESSAGE;
+                return;
+            }
+            if (m_session.GroupCount() <= 1) {
+                m_message = "至少保留一个配置组";
+                return;
+            }
+            auto const group_index{ m_group_index };
+            if (!m_session.RemoveGroup(group_index)) {
+                m_message = m_session.ConfigurationError();
+                return;
+            }
+            m_groups_changed = true;
+            loadGroup(std::min(group_index, m_session.GroupCount() - 1));
+            m_message = "已删除配置组";
+        }
+
+        void startRename()
+        {
+            if (hasUnsavedChanges()) {
+                m_message = UNSAVED_GROUP_MESSAGE;
+                return;
+            }
+            m_renaming_group = true;
+            m_input = m_pending_configuration.name;
+            m_input_cursor = static_cast<int>(m_input.size());
+            m_input_error.clear();
+            m_completions.clear();
+            m_focus = Focus::Input;
+        }
+
+        void commitRename()
+        {
+            if (!m_session.RenameGroup(m_group_index, m_input)) {
+                m_input_error = m_session.ConfigurationError();
+                return;
+            }
+            m_pending_configuration.name = m_session.GroupConfiguration(m_group_index).name;
+            m_renaming_group = false;
+            m_input.clear();
+            m_input_cursor = 0;
+            m_input_error.clear();
+            m_completions.clear();
+            m_focus = m_target;
+            refreshWarnings();
+        }
+
+        void cancelRename()
+        {
+            m_renaming_group = false;
+            m_input.clear();
+            m_input_cursor = 0;
+            m_input_error.clear();
+            m_completions.clear();
+            m_focus = m_target;
+        }
+
         void refreshWarnings()
         {
             m_monitored_list.SetWarnings(core::monitored_directory_warnings(m_pending_configuration));
@@ -364,15 +579,13 @@ namespace file_monitor::tui {
 
         [[nodiscard]] bool hasUnsavedChanges() const
         {
-            auto const& current{ m_session.CurrentConfiguration() };
-            return m_pending_configuration.directories != current.directories ||
-                m_pending_configuration.excluded_directories != current.excluded_directories;
+            return m_pending_configuration != m_session.GroupConfiguration(m_group_index);
         }
 
         void save()
         {
-            if (m_session.SaveConfiguration(m_pending_configuration)) {
-                m_on_close();
+            if (m_session.SaveGroupConfiguration(m_group_index, m_pending_configuration)) {
+                m_on_close(m_group_index, m_groups_changed);
             }
         }
 
@@ -385,7 +598,7 @@ namespace file_monitor::tui {
                 m_cancel_requested = true;
                 return;
             }
-            m_on_close();
+            m_on_close(m_group_index, m_groups_changed);
         }
     };
 

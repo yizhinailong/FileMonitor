@@ -107,7 +107,22 @@ namespace file_monitor::tui {
     // they stay on the same changes when the session drops older ones.
     export class ChangeList final {
     public:
-        explicit ChangeList(core::MonitorSession const& session) : m_session{ session } {}
+        ChangeList(core::MonitorSession const& session, std::size_t group_index)
+            : m_session{ session }, m_group_index{ group_index } {}
+
+        void SetGroup(std::size_t group_index)
+        {
+            m_group_index = group_index;
+            m_rows.clear();
+            m_selected_row = 0;
+            m_first_visible_row = 0;
+            m_selected_sequence = 0;
+            m_first_visible_sequence = 0;
+            m_end_sequence = 0;
+            m_unseen_sequence = 0;
+            m_follow_latest = true;
+            m_filter.Clear();
+        }
 
         ftxui::Element Render(int width)
         {
@@ -141,7 +156,7 @@ namespace file_monitor::tui {
                 };
                 auto const last_row{ std::min(m_rows.size(), first_row + rendered_row_count) };
 
-                auto const changes{ m_session.Changes() };
+                auto const changes{ m_session.Changes(m_group_index) };
                 ftxui::Elements rows;
                 rows.reserve(last_row - first_row);
                 for (auto row{ first_row }; row < last_row; ++row) {
@@ -318,6 +333,7 @@ namespace file_monitor::tui {
 
     private:
         core::MonitorSession const& m_session;
+        std::size_t m_group_index;
         // Indices into m_session.Changes() of the changes that match the
         // filters, oldest first.
         std::vector<std::size_t> m_rows;
@@ -336,8 +352,8 @@ namespace file_monitor::tui {
 
         void refresh()
         {
-            auto const changes{ m_session.Changes() };
-            auto const first_sequence{ m_session.FirstChangeSequence() };
+            auto const changes{ m_session.Changes(m_group_index) };
+            auto const first_sequence{ m_session.FirstChangeSequence(m_group_index) };
             // None of the changes of the last refresh is left, for example because
             // saving the settings cleared the list: follow the new changes.
             if (first_sequence >= m_end_sequence) {
@@ -413,7 +429,7 @@ namespace file_monitor::tui {
             if (m_rows.empty()) {
                 return nullptr;
             }
-            return &m_session.Changes()[m_rows[m_selected_row]];
+            return &m_session.Changes(m_group_index)[m_rows[m_selected_row]];
         }
 
         [[nodiscard]] std::size_t visibleRowCount() const
@@ -426,12 +442,12 @@ namespace file_monitor::tui {
 
         [[nodiscard]] std::uint64_t rowSequence(std::size_t row) const
         {
-            return m_session.FirstChangeSequence() + m_rows[row];
+            return m_session.FirstChangeSequence(m_group_index) + m_rows[row];
         }
 
         [[nodiscard]] std::size_t changeIndex(std::uint64_t sequence) const
         {
-            auto const first_sequence{ m_session.FirstChangeSequence() };
+            auto const first_sequence{ m_session.FirstChangeSequence(m_group_index) };
             return sequence > first_sequence ? static_cast<std::size_t>(sequence - first_sequence) : 0;
         }
 
@@ -443,10 +459,10 @@ namespace file_monitor::tui {
 
         [[nodiscard]] std::string_view emptyText() const
         {
-            if (m_session.CurrentConfiguration().directories.empty()) {
+            if (m_session.GroupConfiguration(m_group_index).directories.empty()) {
                 return "尚未添加监控文件夹，按 s 打开设置添加";
             }
-            if (!m_session.Changes().empty()) {
+            if (!m_session.Changes(m_group_index).empty()) {
                 return "没有符合过滤条件的变更，按 0 清除过滤";
             }
             return "正在等待文件变更";

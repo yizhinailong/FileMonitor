@@ -63,20 +63,24 @@ namespace file_monitor::tui {
         return error_text(std::format("{}：{}", label, message));
     }
 
-    export ftxui::Element session_error_text(core::MonitorSession const& session)
+    export ftxui::Element session_error_text(
+        core::MonitorSession const& session,
+        std::size_t group_index)
     {
         return ftxui::vbox({
-            error_text("监控失败", session.MonitorError()),
+            error_text("监控失败", session.MonitorError(group_index)),
             error_text("配置失败", session.ConfigurationError()),
-            error_text("日志失败", session.LogError()),
+            error_text("日志失败", session.LogError(group_index)),
         });
     }
 
-    export [[nodiscard]] bool has_session_errors(core::MonitorSession const& session)
+    export [[nodiscard]] bool has_session_errors(
+        core::MonitorSession const& session,
+        std::size_t group_index)
     {
-        return !session.MonitorError().empty() ||
+        return !session.MonitorError(group_index).empty() ||
             !session.ConfigurationError().empty() ||
-            !session.LogError().empty();
+            !session.LogError(group_index).empty();
     }
 
     // The status text in its color.
