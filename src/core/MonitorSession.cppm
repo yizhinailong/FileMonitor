@@ -87,33 +87,18 @@ namespace file_monitor::core {
             return m_groups[group_index]->configuration;
         }
 
-        [[nodiscard]] ConfigurationGroup const& CurrentConfiguration() const
-        {
-            return GroupConfiguration(0);
-        }
-
         [[nodiscard]] std::span<FileChange const> Changes(std::size_t group_index) const
         {
             return m_groups[group_index]->changes;
         }
 
-        [[nodiscard]] std::span<FileChange const> Changes() const
-        {
-            return Changes(0);
-        }
-
-        // Sequence number of Changes().front(); the change at index i has
-        // number FirstChangeSequence() + i. A change keeps its number while it
-        // stays in the list, and numbers are never reused, not even after the
-        // monitor restarts and clears the list.
+        // Sequence number of Changes(group_index).front(); the change at index
+        // i has number FirstChangeSequence(group_index) + i. A change keeps its
+        // number while it stays in the list, and numbers are never reused, not
+        // even after the monitor restarts and clears the list.
         [[nodiscard]] std::uint64_t FirstChangeSequence(std::size_t group_index) const
         {
             return m_groups[group_index]->first_change_sequence;
-        }
-
-        [[nodiscard]] std::uint64_t FirstChangeSequence() const
-        {
-            return FirstChangeSequence(0);
         }
 
         [[nodiscard]] std::filesystem::path LogDirectory(std::size_t group_index) const
@@ -133,19 +118,9 @@ namespace file_monitor::core {
             return m_groups[group_index]->monitor_error;
         }
 
-        [[nodiscard]] std::string const& MonitorError() const
-        {
-            return MonitorError(0);
-        }
-
         [[nodiscard]] std::string const& LogError(std::size_t group_index) const
         {
             return m_groups[group_index]->log_error;
-        }
-
-        [[nodiscard]] std::string const& LogError() const
-        {
-            return LogError(0);
         }
 
         [[nodiscard]] bool SaveGroupConfiguration(
@@ -190,11 +165,6 @@ namespace file_monitor::core {
                 startMonitor(group);
             }
             return true;
-        }
-
-        [[nodiscard]] bool SaveConfiguration(ConfigurationGroup configuration)
-        {
-            return SaveGroupConfiguration(0, std::move(configuration));
         }
 
         [[nodiscard]] bool AddGroup()
