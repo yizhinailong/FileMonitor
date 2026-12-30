@@ -3,7 +3,7 @@
 -- Project-wide settings live here; the options, packages, targets and tasks
 -- are in the xmake/ directory.
 
-local project_version = "0.6.0"
+local project_version = "0.7.0"
 -- Included scripts cannot see the locals of this file.
 PROJECT_VERSION = project_version
 
