@@ -1,8 +1,7 @@
 -- Some dependencies live in the local package repository under
 -- xmake/xmake-repo/: nlohmann/json (pinned to a develop commit that ships the
--- module interface), Dear ImGui v1.93.0 (newer than the version xmake-repo
--- lists), and FTXUI (whose module port in xmake-repo misses sources added in
--- v7.0.3).
+-- module interface) and Dear ImGui v1.93.0 (newer than the version xmake-repo
+-- lists).
 
 add_repositories("filemonitor-repo xmake/xmake-repo", { rootdir = os.projectdir() })
 
@@ -36,8 +35,4 @@ if has_config("gui") then
         },
     })
     add_requires("imgui v1.93.0", { configs = { shared = false, sdl3 = true, opengl3 = true } })
-end
-
-if has_config("tui") then
-    add_requires("ftxui v7.0.3", { configs = { modules = true } })
 end

@@ -1,6 +1,6 @@
 # FileMonitor
 
-FileMonitor 是一个面向 Windows 的轻量级文件夹监控工具。它通过系统文件变更通知递归监控一个或多个文件夹，并实时展示文件和目录的创建、删除、修改、重命名与移动事件。可以建立多个配置组，每组独立监控自己的文件夹，并独立记录日志。程序提供桌面图形界面 `FileMonitor.exe` 和终端界面 `FileMonitorTui.exe`，两者监控功能相同，共用同一份配置和日志。
+FileMonitor 是一个面向 Windows 的轻量级文件夹监控工具。它通过系统文件变更通知递归监控一个或多个文件夹，并实时展示文件和目录的创建、删除、修改、重命名与移动事件。可以建立多个配置组，每组独立监控自己的文件夹，并独立记录日志。程序提供桌面图形界面 `FileMonitor.exe`。
 
 ## 功能
 
@@ -13,7 +13,6 @@ FileMonitor 是一个面向 Windows 的轻量级文件夹监控工具。它通�
 - 将配置组和监控目录保存到程序所在目录的 `data/FileMonitor/config.json`
 - 按配置组和日期将完整事件记录到程序所在目录的 `data/FileMonitor/logs/<配置组>/YYYY-MM-DD.log`
 - 桌面界面支持高 DPI、键盘导航和中文字体
-- 终端界面支持键盘和鼠标操作，可以选中一条变更查看完整的路径和时间，并按路径和状态过滤变更，适合在命令行或远程终端中使用
 
 ## 环境要求
 
@@ -23,17 +22,16 @@ FileMonitor 是一个面向 Windows 的轻量级文件夹监控工具。它通�
 - Visual Studio Build Tools 和 Windows SDK
 - Git 和网络连接，用于首次构建时下载依赖
 
-首次构建时，xmake 会获取 SDL3、Dear ImGui、FTXUI、spdlog 和 nlohmann/json。其中 nlohmann/json、Dear ImGui 和 FTXUI 由 `xmake/xmake-repo` 中的本地包定义固定到项目使用的版本；SDL3 也使用本地包定义，以便在编译时关闭桌面界面不使用的音频、手柄、摄像头、GPU 和渲染子系统，减小发布程序体积。下载并编译好的依赖保存在 xmake 的全局包缓存中，后续构建直接复用。
+首次构建时，xmake 会获取 SDL3、Dear ImGui、spdlog 和 nlohmann/json。其中 nlohmann/json 和 Dear ImGui 由 `xmake/xmake-repo` 中的本地包定义固定到项目使用的版本；SDL3 也使用本地包定义，以便在编译时关闭桌面界面不使用的音频、手柄、摄像头、GPU 和渲染子系统，减小发布程序体积。下载并编译好的依赖保存在 xmake 的全局包缓存中，后续构建直接复用。
 
 ## 构建与运行
 
-构建 Debug 版本并运行桌面界面或终端界面：
+构建 Debug 版本并运行桌面界面：
 
 ```powershell
 xmake f -m debug
 xmake
 xmake run FileMonitor
-xmake run FileMonitorTui
 ```
 
 只构建、不运行：
@@ -48,7 +46,7 @@ xmake
 xmake publish
 ```
 
-它依次配置 Release、构建并安装，执行后当前配置为 Release；发布结果位于 `dist/FileMonitor.exe` 和 `dist/FileMonitorTui.exe`。如果只需要按当前配置安装，使用 `xmake install`。
+它依次配置 Release、构建并安装，执行后当前配置为 Release；发布结果位于 `dist/FileMonitor.exe`。如果只需要按当前配置安装，使用 `xmake install`。
 
 清理 xmake 生成的构建文件和 `dist/` 中的发布程序：
 
@@ -72,20 +70,9 @@ xmake clean -a
 8. 按 Ctrl+C 或 `y`，或点击“复制路径”，把选中变更的路径复制到剪贴板。双击一条变更、按 `o` 或点击“打开位置”，在资源管理器中选中该文件或文件夹；它已不存在时，打开仍然存在的上级文件夹。右键菜单里也有这些操作，可以复制重命名或移动之前的原路径，还可以只保留同一文件夹中的变更。
 9. 在顶部的过滤框里输入路径中的一段文字过滤列表，英文字母不区分大小写，按 Ctrl+F 或 `/` 把光标移进过滤框，按 Esc 清除。按 `1` 到 `5` 也可以显示或隐藏创建、删除、修改、重命名和移动事件，按 `0` 或 Esc 清除全部过滤。过滤只影响列表，日志仍记录全部变更。
 
-### 终端界面
+监控、配置或日志出错时，主界面顶部会显示错误信息。
 
-1. 在 Windows Terminal、PowerShell 或命令提示符中启动 `FileMonitorTui.exe`。主界面第一行显示所选配置组的监控状态、文件夹数量和各类变更的数量，下面一行列出配置组，当前组以反色显示；按 `[`、`]` 或点击配置组标签切换。最后一行列出可用的按键，也可以用鼠标点击这些按键提示。
-2. 按 `s` 打开设置页。设置页顶部同样列出配置组，可以按 `[`、`]` 切换要编辑的配置组；按 `n` 新建配置组，按 `r` 重命名当前配置组，按 `x` 删除当前配置组（至少保留一个）。配置组名称不能为空，也不能与其他配置组重名（不区分大小写）。新建、重命名和删除会立即保存；有未保存的文件夹修改时，需要先保存或取消才能切换或增删配置组。
-3. “监控文件夹”和“不监控文件夹”两个列表上下排列，用 Tab 在两者之间切换，用 `↑` `↓` 选择文件夹。不存在或已包含在其他监控文件夹中的监控文件夹，以及不在任何监控文件夹中、因而不起作用的不监控文件夹，会在右侧给出提示。
-4. 按 `a` 在底部输入要添加到当前列表的文件夹路径，按 Tab 用已有的子文件夹名补全路径，按 Enter 添加，按 Esc 返回列表；相对路径按当前工作目录转换为绝对路径后保存。选中文件夹后按 Delete 移除。终端界面不提供系统的选择文件夹对话框。
-5. 按 Ctrl+S 保存并开始监控。按 Esc 取消，有未保存的修改时需要再按一次 Esc 才会放弃。列表、输入行和底部的按键提示也可以用鼠标点击。
-6. 主列表用 `↑` `↓`、PgUp、PgDn、Home、End、鼠标滚轮或鼠标点击选择变更，列表下方显示选中变更的完整时间、大小和路径，删除事件还显示文件的创建时间；按 Enter 隐藏或显示这部分详情。选中最后一行时列表跟随新的变更；选中其他行后不再跟随，底部提示期间新增了多少条变更，按 End 回到最新一行。超过 1000 条变更后最旧的变更会被移除，选中的变更和可见的行不会因此移动。列表中的时间只显示时分秒，过长的路径会省略中间部分；终端不足 80 列时隐藏大小列。按 `q` 或 Ctrl+C 退出。
-7. 按 `/` 输入路径中的一段文字过滤列表，英文字母不区分大小写，按 Enter 确定，按 Esc 清除。按 `1` 到 `5` 或点击第一行的数量，可以显示或隐藏创建、删除、修改、重命名和移动事件。按 `0` 或 Esc 清除全部过滤。过滤只影响列表，日志仍记录全部变更。
-8. 按 `y` 把选中变更的路径复制到本机剪贴板，按 `o` 在资源管理器中选中该文件或文件夹；它已不存在时，打开仍然存在的上级文件夹。
-
-监控、配置或日志出错时，两个界面都会在主界面顶部显示错误信息。
-
-配置保存在程序所在目录的 `data/FileMonitor/config.json`，日志保存在同一目录下的 `logs/<配置组>/YYYY-MM-DD.log`，与启动时的工作目录无关；同一目录下的 `FileMonitor.exe` 和 `FileMonitorTui.exe` 共用这份配置和日志。配置组名称中不能用作文件名的字符、控制字符会被替换为 `_`，名称末尾的空格和句点会被去掉，Windows 保留名称会自动加前缀，以便为每个配置组建立独立的日志文件夹。旧版只有根级 `directories` 的配置文件会自动作为“配置组 1”载入。`data/FileMonitor` 文件夹始终不会被监控，避免写日志时又产生新的变更事件。通过 `xmake run FileMonitor` 或 `xmake run FileMonitorTui` 启动时，它位于 `build/windows/x64/debug/data/FileMonitor`，执行 `xmake clean -a` 会一并删除。
+配置保存在程序所在目录的 `data/FileMonitor/config.json`，日志保存在同一目录下的 `logs/<配置组>/YYYY-MM-DD.log`，与启动时的工作目录无关。配置组名称中不能用作文件名的字符、控制字符会被替换为 `_`，名称末尾的空格和句点会被去掉，Windows 保留名称会自动加前缀，以便为每个配置组建立独立的日志文件夹。旧版只有根级 `directories` 的配置文件会自动作为“配置组 1”载入。`data/FileMonitor` 文件夹始终不会被监控，避免写日志时又产生新的变更事件。通过 `xmake run FileMonitor` 启动时，它位于 `build/windows/x64/debug/data/FileMonitor`，执行 `xmake clean -a` 会一并删除。
 
 ## 常见问题
 
@@ -97,7 +84,7 @@ Windows 不允许覆盖正在运行的可执行文件。如果构建出现以下
 lld-link: error: failed to write output 'FileMonitor.exe': permission denied
 ```
 
-请先关闭正在运行的“文件监控”窗口或终端界面，再重新构建。
+请先关闭正在运行的“文件监控”窗口，再重新构建。
 
 ### 未找到 PkgConfig
 
@@ -108,8 +95,7 @@ lld-link: error: failed to write output 'FileMonitor.exe': permission denied
 ```text
 src/
 ├── core/ 文件扫描、系统变更监控、配置、日志和监控会话
-├── gui/  SDL3、Dear ImGui 桌面界面及 OpenGL3 后端
-└── tui/  FTXUI 终端界面
+└── gui/  SDL3、Dear ImGui 桌面界面及 OpenGL3 后端
 ```
 
 ## 许可证

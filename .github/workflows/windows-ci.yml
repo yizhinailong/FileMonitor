@@ -87,7 +87,7 @@ jobs:
       - name: Verify installation
         shell: pwsh
         run: |
-          $expected = @("FileMonitor.exe", "FileMonitorTui.exe")
+          $expected = @("FileMonitor.exe")
           $files = @(Get-ChildItem ./dist -Recurse -File | ForEach-Object Name | Sort-Object)
           if (Compare-Object $expected $files) {
               throw "Expected dist to contain only $($expected -join ', ')"
@@ -112,7 +112,7 @@ jobs:
           $archive = "FileMonitor-$version-windows-x64.zip"
           $checksum = "$archive.sha256"
 
-          Compress-Archive -LiteralPath ./dist/FileMonitor.exe, ./dist/FileMonitorTui.exe `
+          Compress-Archive -LiteralPath ./dist/FileMonitor.exe `
               -DestinationPath $archive -CompressionLevel Optimal
 
           $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
