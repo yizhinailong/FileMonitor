@@ -59,9 +59,9 @@ jobs:
       - name: Check mcpp
         shell: pwsh
         run: |
-          $version = mcpp --version | Select-Object -First 1
+          $version = (mcpp --version | Select-Object -First 1).Trim()
           $version
-          if ($version -notmatch "^mcpp $([regex]::Escape($env:MCPP_VERSION)) ") {
+          if ($version -notmatch "^mcpp $([regex]::Escape($env:MCPP_VERSION))(\s|$)") {
               throw "mcpp on PATH is not mcpp $env:MCPP_VERSION"
           }
 
