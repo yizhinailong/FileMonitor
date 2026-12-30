@@ -5,7 +5,7 @@ on:
     branches:
       - main
     paths:
-      - xmake.lua
+      - mcpp.toml
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   tag:
-    name: Tag xmake project version
+    name: Tag mcpp project version
     runs-on: windows-2025
     timeout-minutes: 5
 
@@ -28,15 +28,15 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Read xmake project version
+      - name: Read mcpp project version
         id: version
         shell: pwsh
         run: |
-          $xmake = Get-Content -Raw -LiteralPath ./xmake.lua
-          $pattern = '(?m)^local project_version = "([0-9]+\.[0-9]+\.[0-9]+)"$'
-          $matches = [regex]::Matches($xmake, $pattern)
+          $toml = Get-Content -Raw -LiteralPath ./mcpp.toml
+          $pattern = '(?m)^version[ \t]*=[ \t]*"([0-9]+\.[0-9]+\.[0-9]+)"[ \t]*$'
+          $matches = [regex]::Matches($toml, $pattern)
           if ($matches.Count -ne 1) {
-              throw "Expected exactly one project_version in X.Y.Z format in xmake.lua"
+              throw "Expected exactly one package version in X.Y.Z format in mcpp.toml"
           }
 
           $version = $matches[0].Groups[1].Value

@@ -2,6 +2,7 @@ build
 dist
 bin
 data
-.xmake
-.xmake-cache
+.mcpp
 compile_commands.json
+target/
+mcpp.lock

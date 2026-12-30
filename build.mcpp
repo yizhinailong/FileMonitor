@@ -1,0 +1,41 @@
+import mcpp;
+import std;
+
+namespace {
+
+    std::filesystem::path imgui_root(std::filesystem::path const& install_dir)
+    {
+        for (auto const& entry : std::filesystem::directory_iterator{ install_dir }) {
+            if (entry.is_directory() && std::filesystem::exists(entry.path() / "backends/imgui_impl_sdl3.cpp")) {
+                return entry.path();
+            }
+        }
+        return {};
+    }
+
+} // namespace
+
+int main()
+{
+    auto const* imgui_install_dir{ mcpp::dep_dir("compat.imgui") };
+    if (imgui_install_dir == nullptr || *imgui_install_dir == '\0') {
+        mcpp::warning("compat.imgui is not installed");
+        return 1;
+    }
+
+    // compat.imgui builds the Dear ImGui core only; the SDL3/OpenGL3 backends
+    // and imgui_stdlib are compiled here from the same package sources.
+    auto const root{ imgui_root(imgui_install_dir) };
+    if (root.empty()) {
+        mcpp::warning("compat.imgui has no imgui source tree");
+        return 1;
+    }
+
+    mcpp::source((root / "backends/imgui_impl_sdl3.cpp").string().c_str());
+    mcpp::source((root / "backends/imgui_impl_opengl3.cpp").string().c_str());
+    mcpp::source((root / "misc/cpp/imgui_stdlib.cpp").string().c_str());
+
+    auto const version_define{ "FILE_MONITOR_VERSION=" + std::string{ mcpp::package_version() } };
+    mcpp::define(version_define.c_str());
+    return 0;
+}

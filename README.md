@@ -17,44 +17,42 @@ FileMonitor 是一个面向 Windows 的轻量级文件夹监控工具。它通�
 ## 环境要求
 
 - Windows 10 或 Windows 11（x64）
-- [xmake](https://xmake.io) 3.1.2 或更高版本
-- LLVM/Clang 23 或更高版本，且 `clang-cl` 和 `clang-scan-deps` 可用
+- [mcpp](https://github.com/mcpp-community/mcpp) 2026.12.24.1 或更高版本
 - Visual Studio Build Tools 和 Windows SDK
-- Git 和网络连接，用于首次构建时下载依赖
+- Git 和网络连接，用于首次构建时下载工具链和依赖
 
-首次构建时，xmake 会获取 SDL3、Dear ImGui、spdlog 和 nlohmann/json。其中 nlohmann/json 和 Dear ImGui 由 `xmake/xmake-repo` 中的本地包定义固定到项目使用的版本；SDL3 也使用本地包定义，以便在编译时关闭桌面界面不使用的音频、手柄、摄像头、GPU 和渲染子系统，减小发布程序体积。下载并编译好的依赖保存在 xmake 的全局包缓存中，后续构建直接复用。
+无需单独安装 LLVM/Clang，mcpp 会管理自己的 LLVM 工具链。首次构建时，mcpp 会安装工具链并获取 spdlog 1.17.0、nlohmann/json 3.12.0、Dear ImGui 1.93.0 和 SDL3 3.4.20。spdlog 以 header-only 方式使用，并启用 `std::format` 与宽字符文件名；nlohmann/json 以 C++23 模块 `nlohmann.json` 提供；SDL3 通过包的特性关闭 2D 渲染器和 HIDAPI，以减小发布程序体积；Dear ImGui 的 SDL3/OpenGL3 后端和 `imgui_stdlib` 由 `build.mcpp` 从 `compat.imgui` 包源码编译。工具链和编译好的依赖保存在 mcpp 的缓存中，后续构建直接复用。
 
 ## 构建与运行
 
 构建 Debug 版本并运行桌面界面：
 
 ```powershell
-xmake f -m debug
-xmake
-xmake run FileMonitor
+mcpp build
+mcpp run
 ```
 
 只构建、不运行：
 
 ```powershell
-xmake
+mcpp build
 ```
 
-生成可分发的 Release 程序（无论当前配置的是 Debug 还是 Release）：
+生成可分发的 Release 程序：
 
 ```powershell
-xmake publish
+mcpp build --release
 ```
 
-它依次配置 Release、构建并安装，执行后当前配置为 Release；发布结果位于 `dist/FileMonitor.exe`。如果只需要按当前配置安装，使用 `xmake install`。
+Release 程序静态链接 C++ 运行时、SDL3 和 Dear ImGui，只需分发 `FileMonitor.exe` 一个文件；产物位于 `target/x86_64-windows-msvc/` 下的 `bin/FileMonitor.exe`，具体中间目录名由 mcpp 的构建配置决定。
 
-清理 xmake 生成的构建文件和 `dist/` 中的发布程序：
+清理 mcpp 生成的构建文件和运行数据：
 
 ```powershell
-xmake clean -a
+mcpp clean
 ```
 
-清理后下次构建会重新配置并完整编译，依赖仍从 xmake 的包缓存中读取。
+清理后下次构建会重新配置并完整编译，工具链和依赖仍从 mcpp 的缓存中读取。
 
 ## 使用方法
 
@@ -72,7 +70,7 @@ xmake clean -a
 
 监控、配置或日志出错时，主界面顶部会显示错误信息。
 
-配置保存在程序所在目录的 `data/FileMonitor/config.json`，日志保存在同一目录下的 `logs/<配置组>/YYYY-MM-DD.log`，与启动时的工作目录无关。配置组名称中不能用作文件名的字符、控制字符会被替换为 `_`，名称末尾的空格和句点会被去掉，Windows 保留名称会自动加前缀，以便为每个配置组建立独立的日志文件夹。旧版只有根级 `directories` 的配置文件会自动作为“配置组 1”载入。`data/FileMonitor` 文件夹始终不会被监控，避免写日志时又产生新的变更事件。通过 `xmake run FileMonitor` 启动时，它位于 `build/windows/x64/debug/data/FileMonitor`，执行 `xmake clean -a` 会一并删除。
+配置保存在程序所在目录的 `data/FileMonitor/config.json`，日志保存在同一目录下的 `logs/<配置组>/YYYY-MM-DD.log`，与启动时的工作目录无关。配置组名称中不能用作文件名的字符、控制字符会被替换为 `_`，名称末尾的空格和句点会被去掉，Windows 保留名称会自动加前缀，以便为每个配置组建立独立的日志文件夹。旧版只有根级 `directories` 的配置文件会自动作为“配置组 1”载入。`data/FileMonitor` 文件夹始终不会被监控，避免写日志时又产生新的变更事件。通过 `mcpp run` 启动时，它位于 `target/` 下可执行文件所在目录的 `data/FileMonitor`，执行 `mcpp clean` 会一并删除。
 
 ## 常见问题
 
@@ -86,13 +84,11 @@ lld-link: error: failed to write output 'FileMonitor.exe': permission denied
 
 请先关闭正在运行的“文件监控”窗口，再重新构建。
 
-### 未找到 PkgConfig
-
-这是 SDL 配置阶段针对可选后端的提示，不影响本项目当前使用的 Windows 文件监控和 OpenGL 界面功能。
-
 ## 项目结构
 
 ```text
+mcpp.toml  项目、依赖和构建配置
+build.mcpp 构建时编译 Dear ImGui 后端并注入版本号
 src/
 ├── core/ 文件扫描、系统变更监控、配置、日志和监控会话
 └── gui/  SDL3、Dear ImGui 桌面界面及 OpenGL3 后端
