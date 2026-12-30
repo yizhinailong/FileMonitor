@@ -1,6 +1,6 @@
 #include <SDL3/SDL_main.h>
 
-#include "gui/Application.hpp"
+import file_monitor.gui;
 
 int main(int /*argc*/, char* /*argv*/[])
 {

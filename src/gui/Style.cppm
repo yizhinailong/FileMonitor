@@ -1,9 +1,19 @@
-#include "Style.hpp"
+module;
 
-#include <algorithm>
-#include <array>
+#include <imgui.h>
+
+export module file_monitor.gui:style;
+
+import std;
+import file_monitor.core;
 
 namespace file_monitor::gui {
+
+    export enum class Theme {
+        Light,
+        Dark
+    };
+
     namespace {
 
         constexpr auto FONT_SIZE{ 18.0F };
@@ -51,7 +61,9 @@ namespace file_monitor::gui {
 
     } // namespace
 
-    bool load_font()
+    // Loads the font of the interface, which has the glyphs for Chinese text.
+    // Call once after creating the Dear ImGui context.
+    export [[nodiscard]] bool load_font()
     {
         constexpr std::array FONT_PATHS{
             "C:/Windows/Fonts/msyh.ttc",
@@ -68,7 +80,9 @@ namespace file_monitor::gui {
         return false;
     }
 
-    void apply_theme(Theme theme)
+    // Sets the sizes and colors of Dear ImGui and the colors of the functions
+    // below.
+    export void apply_theme(Theme theme)
     {
         current_theme = theme;
         if (theme == Theme::Light) {
@@ -96,13 +110,16 @@ namespace file_monitor::gui {
         style.FontScaleDpi = scale;
     }
 
-    void set_scale(float scale)
+    // Scales the sizes and the text of the interface, for a display that
+    // reports this scale through Windows; 1 is 100%. The current theme is
+    // applied again.
+    export void set_scale(float scale)
     {
         current_scale = std::max(scale, 0.5F);
         apply_theme(current_theme);
     }
 
-    ImVec4 file_change_status_color(core::FileChangeStatus status)
+    export ImVec4 file_change_status_color(core::FileChangeStatus status)
     {
         switch (status) {
             case core::FileChangeStatus::Added:
@@ -119,31 +136,34 @@ namespace file_monitor::gui {
         return ImGui::GetStyleColorVec4(ImGuiCol_Text);
     }
 
-    ImVec4 selected_row_color()
+    // The backgrounds of the selected row of a list and of the row under the
+    // pointer. The pointer does not hide which row is selected, as it does
+    // with the colors Dear ImGui uses for both by default.
+    export [[nodiscard]] ImVec4 selected_row_color()
     {
         auto color{ ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive) };
         color.w = SELECTED_ROW_ALPHA;
         return color;
     }
 
-    ImVec4 hovered_row_color()
+    export [[nodiscard]] ImVec4 hovered_row_color()
     {
         auto color{ ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive) };
         color.w = HOVERED_ROW_ALPHA;
         return color;
     }
 
-    ImVec4 success_color()
+    export [[nodiscard]] ImVec4 success_color()
     {
         return themed(GREEN);
     }
 
-    ImVec4 warning_color()
+    export [[nodiscard]] ImVec4 warning_color()
     {
         return themed(YELLOW);
     }
 
-    ImVec4 error_color()
+    export [[nodiscard]] ImVec4 error_color()
     {
         return themed(ERROR_RED);
     }
