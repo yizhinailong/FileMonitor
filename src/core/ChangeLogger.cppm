@@ -118,14 +118,8 @@ namespace file_monitor::core {
 
             auto const log_path{ m_log_directory / (date + ".log") };
             try {
-                auto sink{
-                    std::make_shared<spdlog::sinks::basic_file_sink_mt>(
-                        utils::path_to_utf8(log_path),
-                        false)
-                };
-                auto new_logger{
-                    std::make_shared<spdlog::logger>("file-monitor-change-log", sink)
-                };
+                auto sink{ std::make_shared<spdlog::sinks::basic_file_sink_mt>(log_path.native(), false) };
+                auto new_logger{ std::make_shared<spdlog::logger>("file-monitor-change-log", sink) };
                 new_logger->set_pattern("%v");
                 new_logger->flush_on(spdlog::level::info);
                 new_logger->set_error_handler([this](std::string const& message) {
